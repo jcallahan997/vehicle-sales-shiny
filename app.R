@@ -111,7 +111,18 @@ ui <- page_fluid(
     base_font = font_google("EB Garamond"),
     heading_font = font_google("EB Garamond")
   ),
-  tags$head(tags$style(HTML(app_css))),
+  tags$head(
+    tags$style(HTML(app_css)),
+    tags$script(HTML("
+      function postHeight() {
+        var h = document.documentElement.scrollHeight;
+        window.parent.postMessage({type: 'shiny-height', height: h}, '*');
+      }
+      window.addEventListener('load', function() { setTimeout(postHeight, 1000); });
+      new MutationObserver(postHeight).observe(document.body, {childList: true, subtree: true});
+      window.addEventListener('resize', postHeight);
+    "))
+  ),
 
   tags$div(
     style = "max-width: 960px; margin: 0 auto; padding: 40px 20px;",
