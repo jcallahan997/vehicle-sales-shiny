@@ -1,0 +1,12 @@
+name: vehicle-sales-shiny
+title: vehicle-sales-shiny
+username: fxyqh7-james-callahan
+account: fxyqh7-james-callahan
+server: shinyapps.io
+hostUrl: https://api.shinyapps.io/v1
+appId: 16630495
+bundleId: 11558522
+url: https://fxyqh7-james-callahan.shinyapps.io/vehicle-sales-shiny/
+version: 1
+asMultiple: FALSE
+asStatic: FALSE
