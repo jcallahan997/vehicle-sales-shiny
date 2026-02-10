@@ -12,6 +12,27 @@ df <- raw %>%
   select(year, metric, value) %>%
   pivot_wider(names_from = metric, values_from = value)
 
+# CPI-U annual averages (BLS via Minneapolis Fed, 1982-84=100)
+cpi <- data.frame(
+  year = 1990:2024,
+  cpi = c(130.7, 136.2, 140.3, 144.5, 148.2, 152.4, 156.9, 160.5, 163.0, 166.6,
+          172.2, 177.1, 179.9, 184.0, 188.9, 195.3, 201.6, 207.3, 215.3, 214.5,
+          218.1, 224.9, 229.6, 233.0, 236.7, 237.0, 240.0, 245.1, 251.1, 255.7,
+          258.8, 271.0, 292.7, 304.7, 313.7)
+)
+base_cpi <- cpi$cpi[cpi$year == 2024]  # deflate to 2024 dollars
+
+df <- df %>% left_join(cpi, by = "year") %>%
+  mutate(
+    adj_factor = base_cpi / cpi,
+    avg_price_new_real    = avg_price_new * adj_factor,
+    avg_price_used_real   = avg_price_used * adj_factor,
+    avg_price_total_real  = avg_price_total * adj_factor,
+    new_value_real        = new_value_billions * adj_factor,
+    used_value_real       = used_value_billions * adj_factor,
+    total_value_real      = total_value_billions * adj_factor
+  )
+
 # Recession periods
 recessions <- data.frame(
   start = c(2001, 2007.75, 2020),
@@ -91,6 +112,14 @@ app_css <- "
                     border-top: 1px solid rgba(255,255,255,0.06); text-align: center; }
   .source-footer a { color: #20B2AA; }
   .separator { border: none; border-top: 1px solid rgba(255,255,255,0.06); margin: 0 0 32px 0; }
+  .inflation-toggle { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+  .inflation-toggle label { color: #8b949e; font-size: 13px; cursor: pointer; margin: 0; }
+  .inflation-toggle .form-check-input { background-color: rgba(255,255,255,0.1);
+      border-color: rgba(255,255,255,0.2); cursor: pointer; }
+  .inflation-toggle .form-check-input:checked { background-color: #008080; border-color: #008080; }
+  .inflation-badge { display: inline-block; font-size: 11px; color: #20B2AA;
+      background: rgba(0,128,128,0.15); border: 1px solid rgba(0,128,128,0.3);
+      border-radius: 6px; padding: 2px 8px; margin-left: 8px; vertical-align: middle; }
 "
 
 # Stat box helper
@@ -176,8 +205,14 @@ ui <- page_fluid(
 
     # === Section 3: Pricing ===
     tags$div(class = "section-card",
-      tags$h2(class = "section-title", "The Affordability Crisis"),
-      tags$p(class = "section-subtitle", "Average transaction prices in current dollars."),
+      tags$div(style = "display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;",
+        tags$h2(class = "section-title", style = "margin: 0;", "The Affordability Crisis"),
+        uiOutput("price_badge")
+      ),
+      uiOutput("price_subtitle"),
+      tags$div(class = "inflation-toggle",
+        checkboxInput("inflate_prices", "Adjust for inflation (2024 dollars)", value = FALSE)
+      ),
       uiOutput("price_stats"),
       plotlyOutput("price_plot", height = "400px"),
       plotlyOutput("premium_plot", height = "300px"),
@@ -192,8 +227,14 @@ ui <- page_fluid(
 
     # === Section 4: Total Market ===
     tags$div(class = "section-card",
-      tags$h2(class = "section-title", "The Big Picture"),
-      tags$p(class = "section-subtitle", "Total U.S. vehicle market volume and value."),
+      tags$div(style = "display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap;",
+        tags$h2(class = "section-title", style = "margin: 0;", "The Big Picture"),
+        uiOutput("total_badge")
+      ),
+      uiOutput("total_subtitle"),
+      tags$div(class = "inflation-toggle",
+        checkboxInput("inflate_total", "Adjust for inflation (2024 dollars)", value = FALSE)
+      ),
       uiOutput("total_stats"),
       plotlyOutput("total_plot", height = "400px"),
       plotlyOutput("value_plot", height = "400px"),
@@ -325,22 +366,42 @@ server <- function(input, output, session) {
   # ==========================================
   # Section 3: Pricing
   # ==========================================
+  output$price_badge <- renderUI({
+    if (input$inflate_prices) tags$span(class = "inflation-badge", "2024 dollars")
+  })
+
+  output$price_subtitle <- renderUI({
+    if (input$inflate_prices) {
+      tags$p(class = "section-subtitle", "Average transaction prices adjusted for inflation (2024 dollars).")
+    } else {
+      tags$p(class = "section-subtitle", "Average transaction prices in current (nominal) dollars.")
+    }
+  })
+
   output$price_plot <- renderPlotly({
+    real <- input$inflate_prices
+    new_col  <- if (real) "avg_price_new_real"  else "avg_price_new"
+    used_col <- if (real) "avg_price_used_real" else "avg_price_used"
+    ylab     <- if (real) "Average Price (2024 $)" else "Average Price (current $)"
+
     plot_ly(d, x = ~year) %>%
-      add_trace(y = ~avg_price_new, type = "scatter", mode = "lines+markers",
+      add_trace(y = d[[new_col]], type = "scatter", mode = "lines+markers",
                 line = list(color = teal, width = 2.5),
                 marker = list(color = teal, size = 6), name = "New Vehicle Avg Price",
-                hovertemplate = "Year: %{x}<br>New: $%{y:,.0f}<extra></extra>") %>%
-      add_trace(y = ~avg_price_used, type = "scatter", mode = "lines+markers",
+                hovertemplate = paste0("Year: %{x}<br>New: $%{y:,.0f}",
+                                       if (real) " (2024$)" else "", "<extra></extra>")) %>%
+      add_trace(y = d[[used_col]], type = "scatter", mode = "lines+markers",
                 line = list(color = burgundy, width = 2.5),
                 marker = list(color = burgundy, size = 6), name = "Used Vehicle Avg Price",
-                hovertemplate = "Year: %{x}<br>Used: $%{y:,.0f}<extra></extra>") %>%
-      plot_layout(title = "", ylab = "Average Price (current $)") %>%
+                hovertemplate = paste0("Year: %{x}<br>Used: $%{y:,.0f}",
+                                       if (real) " (2024$)" else "", "<extra></extra>")) %>%
+      plot_layout(title = "", ylab = ylab) %>%
       add_rec_shapes() %>%
       layout(yaxis = list(tickprefix = "$", tickformat = ","))
   })
 
   output$premium_plot <- renderPlotly({
+    # Ratio is the same regardless of inflation adjustment
     prem <- d %>%
       filter(!is.na(avg_price_new), !is.na(avg_price_used)) %>%
       mutate(premium = avg_price_new / avg_price_used)
@@ -356,26 +417,43 @@ server <- function(input, output, session) {
   })
 
   output$price_stats <- renderUI({
-    earliest <- head(d %>% filter(!is.na(avg_price_new)), 1)
-    latest   <- tail(d %>% filter(!is.na(avg_price_new)), 1)
-    used_earliest <- head(d %>% filter(!is.na(avg_price_used)), 1)
-    used_latest   <- tail(d %>% filter(!is.na(avg_price_used)), 1)
+    real <- input$inflate_prices
+    new_col  <- if (real) "avg_price_new_real"  else "avg_price_new"
+    used_col <- if (real) "avg_price_used_real" else "avg_price_used"
+    suffix   <- if (real) " (2024$)" else ""
+
+    earliest <- head(d %>% filter(!is.na(.data[[new_col]])), 1)
+    latest   <- tail(d %>% filter(!is.na(.data[[new_col]])), 1)
+    used_earliest <- head(d %>% filter(!is.na(.data[[used_col]])), 1)
+    used_latest   <- tail(d %>% filter(!is.na(.data[[used_col]])), 1)
 
     tags$div(class = "stat-row",
-      stat_box_tag(dollar(earliest$avg_price_new, accuracy = 1), "New Price",
-                   as.character(earliest$year)),
-      stat_box_tag(dollar(latest$avg_price_new, accuracy = 1), "New Price",
-                   as.character(latest$year)),
-      stat_box_tag(dollar(used_earliest$avg_price_used, accuracy = 1), "Used Price",
-                   as.character(used_earliest$year)),
-      stat_box_tag(dollar(used_latest$avg_price_used, accuracy = 1), "Used Price",
-                   as.character(used_latest$year))
+      stat_box_tag(dollar(earliest[[new_col]], accuracy = 1),
+                   paste0("New Price", suffix), as.character(earliest$year)),
+      stat_box_tag(dollar(latest[[new_col]], accuracy = 1),
+                   paste0("New Price", suffix), as.character(latest$year)),
+      stat_box_tag(dollar(used_earliest[[used_col]], accuracy = 1),
+                   paste0("Used Price", suffix), as.character(used_earliest$year)),
+      stat_box_tag(dollar(used_latest[[used_col]], accuracy = 1),
+                   paste0("Used Price", suffix), as.character(used_latest$year))
     )
   })
 
   # ==========================================
   # Section 4: Total Market
   # ==========================================
+  output$total_badge <- renderUI({
+    if (input$inflate_total) tags$span(class = "inflation-badge", "2024 dollars")
+  })
+
+  output$total_subtitle <- renderUI({
+    if (input$inflate_total) {
+      tags$p(class = "section-subtitle", "Total U.S. vehicle market volume and value (inflation-adjusted to 2024 dollars).")
+    } else {
+      tags$p(class = "section-subtitle", "Total U.S. vehicle market volume and value.")
+    }
+  })
+
   output$total_plot <- renderPlotly({
     plot_ly(d, x = ~year) %>%
       add_trace(y = ~new_sales_and_leases, type = "scatter", mode = "lines+markers",
@@ -391,35 +469,47 @@ server <- function(input, output, session) {
   })
 
   output$value_plot <- renderPlotly({
+    real <- input$inflate_total
+    new_col  <- if (real) "new_value_real"  else "new_value_billions"
+    used_col <- if (real) "used_value_real" else "used_value_billions"
+    ylab     <- if (real) "Value (2024 $ billions)" else "Value ($ billions)"
+    title    <- if (real) "Market Value (2024 $ Billions)" else "Market Value ($ Billions)"
+
     plot_ly(d, x = ~year) %>%
-      add_trace(y = ~new_value_billions, type = "scatter", mode = "none",
+      add_trace(y = d[[new_col]], type = "scatter", mode = "none",
                 stackgroup = "one", fillcolor = "rgba(0,128,128,0.5)",
                 name = "New Vehicle Value",
-                hovertemplate = "Year: %{x}<br>New: $%{y:,.1f}B<extra></extra>") %>%
-      add_trace(y = ~used_value_billions, type = "scatter", mode = "none",
+                hovertemplate = paste0("Year: %{x}<br>New: $%{y:,.1f}B",
+                                       if (real) " (2024$)" else "", "<extra></extra>")) %>%
+      add_trace(y = d[[used_col]], type = "scatter", mode = "none",
                 stackgroup = "one", fillcolor = "rgba(114,47,55,0.5)",
                 name = "Used Vehicle Value",
-                hovertemplate = "Year: %{x}<br>Used: $%{y:,.1f}B<extra></extra>") %>%
-      plot_layout(title = "Market Value ($ Billions)", ylab = "Value ($ billions)") %>%
+                hovertemplate = paste0("Year: %{x}<br>Used: $%{y:,.1f}B",
+                                       if (real) " (2024$)" else "", "<extra></extra>")) %>%
+      plot_layout(title = title, ylab = ylab) %>%
       add_rec_shapes() %>%
       layout(yaxis = list(tickprefix = "$"))
   })
 
   output$total_stats <- renderUI({
+    real <- input$inflate_total
+    val_col <- if (real) "new_value_real" else "new_value_billions"
+    suffix  <- if (real) " (2024$)" else ""
+
     earliest <- head(d, 1)
     latest   <- tail(d, 1)
-    val_earliest <- head(d %>% filter(!is.na(new_value_billions)), 1)
-    val_latest   <- tail(d %>% filter(!is.na(new_value_billions)), 1)
+    val_earliest <- head(d %>% filter(!is.na(.data[[val_col]])), 1)
+    val_latest   <- tail(d %>% filter(!is.na(.data[[val_col]])), 1)
 
     tags$div(class = "stat-row",
       stat_box_tag(paste0(comma(round(earliest$new_sales_and_leases)), "K"),
                    "New Sales", as.character(earliest$year)),
       stat_box_tag(paste0(comma(round(latest$new_sales_and_leases)), "K"),
                    "New Sales", as.character(latest$year)),
-      stat_box_tag(paste0("$", round(val_earliest$new_value_billions, 0), "B"),
-                   "Market Value", as.character(val_earliest$year)),
-      stat_box_tag(paste0("$", round(val_latest$new_value_billions, 0), "B"),
-                   "Market Value", as.character(val_latest$year))
+      stat_box_tag(paste0("$", round(val_earliest[[val_col]], 0), "B"),
+                   paste0("Market Value", suffix), as.character(val_earliest$year)),
+      stat_box_tag(paste0("$", round(val_latest[[val_col]], 0), "B"),
+                   paste0("Market Value", suffix), as.character(val_latest$year))
     )
   })
 }
